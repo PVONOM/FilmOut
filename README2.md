@@ -26,12 +26,7 @@ dotnet build FilmOut.slnx -c Release
 dotnet run --project src/FilmOut.App -c Release
 ```
 
-**This code has not been compiled yet.** It was written without access to a Windows toolchain. The
-Direct3D calls in `src/FilmOut.Rendering/Renderer.cs` and `OutputEngine.cs` are written against
-Vortice 3.8.2. If the first build reports a name or parameter type that doesn't match (for example
-an `int` where Vortice wants a `uint`, or a property where it has a method), it will be there and
-the fix is mechanical. The timing-critical DXGI calls go straight to the COM interface
-(`DxgiTiming` in `Native.cs`) and don't depend on Vortice's naming.
+
 
 ## Before the first shoot
 
