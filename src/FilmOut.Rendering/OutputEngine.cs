@@ -42,6 +42,8 @@ public sealed class OutputEngine : IDisposable
     private string _lastLoadError = "";
     private uint _seed;
     private RunState? _run;
+    private StockLut? _lut;
+    private bool _warnedMissingLut;
     private int _framesSinceHzEvent;
     private double _lastRaisedHz;
 
@@ -133,6 +135,16 @@ public sealed class OutputEngine : IDisposable
         if (_run is { Phase: RunPhase.Armed or RunPhase.Failed } run) SetPhase(run, RunPhase.Preparing);
     });
 
+    /// <summary>Loads the film stock conversion used by frames in FilmStock mode (null to clear).</summary>
+    public void SetLut(StockLut? lut) => Post(() =>
+    {
+        _lut = lut;
+        _warnedMissingLut = false;
+        _renderer!.UploadLut(lut);
+        _setupDirty = true;
+        if (_run is { Phase: RunPhase.Armed } run) SetPhase(run, RunPhase.Preparing);
+    });
+
     public void SetTriggerKeys(IEnumerable<int> triggerVirtualKeys, int abortVirtualKey) =>
         _keys = new KeyBindings(triggerVirtualKeys.ToHashSet(), abortVirtualKey);
 
@@ -217,6 +229,7 @@ public sealed class OutputEngine : IDisposable
             _renderer = null;
             _window = null;
             _run = null;
+            _lut = null;
             _setup = null;
             _preparedValid = false;
             _decodes.Clear();
@@ -549,8 +562,13 @@ public sealed class OutputEngine : IDisposable
     private void Render(FrameParameters p)
     {
         var r = _renderer!;
+        if (p.Content == OutputContent.Image && p.Mode == ImageMode.FilmStock && (_lut is null || _lut.Id != p.StockId) && !_warnedMissingLut)
+        {
+            _warnedMissingLut = true;
+            Raise(new StatusMessage("This job uses a film stock profile that isn't loaded, so the output is black. Choose a fitted film stock on the Folder tab."));
+        }
         var constants = ConstantsBuilder.Build(p, _gate, _calibration, r.SourceWidth, r.SourceHeight,
-            ++_seed, r.HasFlatField, r.HasDefects);
+            ++_seed, r.HasFlatField, r.HasDefects, _lut);
         r.RenderPrepared(constants);
     }
 

@@ -1,6 +1,7 @@
 <Window x:Class="FilmOut.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:FilmOut.App.Controls"
         Title="FilmOut" Width="1460" Height="940" MinWidth="1120" MinHeight="720"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
@@ -139,9 +140,15 @@
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="FolderPanel" Margin="12,10,12,24" MaxWidth="1000" HorizontalAlignment="Left">
                             <TextBlock Text="Output" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                            <StackPanel>
                             <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="PositiveRadio" GroupName="Mode" Content="Positive" Checked="Mode_Checked"/>
-                                <RadioButton x:Name="NegativeRadio" GroupName="Mode" Content="Negative, for print stock" Margin="24,0,0,0" Checked="Mode_Checked"/>
+                                    <RadioButton x:Name="StockRadio" GroupName="Mode" Content="Film stock profile" VerticalAlignment="Center" Checked="Mode_Checked"/>
+                                    <ComboBox x:Name="StockCombo" Width="340" Margin="16,0,0,0" DisplayMemberPath="Name" SelectionChanged="StockCombo_Changed"/>
+                                </StackPanel>
+                                <TextBlock x:Name="StockStatusText" Style="{StaticResource Hint}" Margin="0,6,0,4"/>
+                                <RadioButton x:Name="NegativeRadio" GroupName="Mode" Content="Negative, simple print-stock model (uncalibrated)" Margin="0,8,0,0" Checked="Mode_Checked"/>
+                                <RadioButton x:Name="PositiveRadio" GroupName="Mode" Content="Positive, unconverted" Margin="0,8,0,0" Checked="Mode_Checked"/>
+                                <RadioButton x:Name="ChartRadio" GroupName="Mode" Content="Calibration charts: pixel values shown as exact display values" Margin="0,8,0,0" Checked="Mode_Checked"/>
                             </StackPanel>
                             <Border x:Name="NegativePanel" BorderBrush="{StaticResource RuleBrush}" BorderThickness="1" CornerRadius="6" Padding="16,12" Margin="0,12,0,0">
                                 <StackPanel>
@@ -262,7 +269,7 @@
                                 <Button Content="Remove map" Click="RemoveFlat_Click" Margin="8,0,0,0"/>
                             </WrapPanel>
                             <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
-                                       Text="Show the target and photograph it through the taking lens, or expose a frame of film and scan it. Then build the map from that file. Keep the field well above clear film base everywhere. Rebuild when the gate, lens, aperture, focus or monitor settings change."/>
+                                       Text="Show the target and photograph it through the taking lens, or expose a frame of film and scan it. Then build the map from that file. On film, expose two or more frames and choose all their scans: grain differs from frame to frame, so averaging keeps it out of the map. Keep the field well above clear film base everywhere. Rebuild when the gate, lens, aperture, focus or monitor settings change."/>
 
                             <TextBlock Text="Pixel defects" Style="{StaticResource SectionTitle}"/>
                             <CheckBox x:Name="DefectsEnabledBox" Content="Compensate marked defects using neighbouring pixels" Checked="DefectsEnabled_Changed" Unchecked="DefectsEnabled_Changed"/>
@@ -300,6 +307,11 @@
                             <Button Content="Remove selected defect" Click="RemoveDefect_Click" HorizontalAlignment="Left"/>
                         </StackPanel>
                     </ScrollViewer>
+                </TabItem>
+
+                <!-- Film stocks -->
+                <TabItem x:Name="StocksTab" Header="Film stocks">
+                    <controls:StockLibraryView x:Name="StocksView"/>
                 </TabItem>
 
                 <!-- Run -->

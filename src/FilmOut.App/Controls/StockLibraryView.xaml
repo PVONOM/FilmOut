@@ -1,0 +1,144 @@
+<UserControl x:Class="FilmOut.App.Controls.StockLibraryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="12,10,12,12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="300"/>
+            <ColumnDefinition Width="28"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <DockPanel Grid.Column="0">
+            <TextBlock DockPanel.Dock="Top" Text="Installed film stocks" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                <WrapPanel>
+                    <Button Content="New" Click="New_Click"/>
+                    <Button Content="Import…" Click="Import_Click" Margin="6,0,0,0"/>
+                    <Button x:Name="ExportButton" Content="Export…" Click="Export_Click" Margin="6,0,0,0"/>
+                </WrapPanel>
+                <WrapPanel Margin="0,6,0,0">
+                    <Button x:Name="DuplicateButton" Content="Duplicate" Click="Duplicate_Click"/>
+                    <Button x:Name="RemoveButton" Content="Remove" Click="Remove_Click" Margin="6,0,0,0"/>
+                    <Button Content="Open library folder" Click="OpenFolder_Click" Margin="6,0,0,0"/>
+                </WrapPanel>
+                <TextBlock x:Name="LibraryInfoText" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+            </StackPanel>
+            <ListBox x:Name="StockList" SelectionChanged="StockList_SelectionChanged">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,4">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Summary}" Style="{StaticResource Hint}"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,0,24" MaxWidth="940" HorizontalAlignment="Left">
+                <TextBlock x:Name="EmptyText" Style="{StaticResource Hint}" Margin="0,8,0,0"
+                           Text="Each film stock you shoot on is calibrated separately and kept in its own file. Choose New to start one, or Import to install one from another computer or a backup."/>
+
+                <StackPanel x:Name="DetailsPanel">
+                    <TextBlock Text="Stock" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="170"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="Name" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Grid.Row="0" Grid.Column="1" x:Name="NameBox" Tag="name" LostFocus="Field_LostFocus" Margin="0,3"/>
+                        <TextBlock Grid.Row="1" Text="Manufacturer" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Grid.Row="1" Grid.Column="1" x:Name="ManufacturerBox" Tag="manufacturer" LostFocus="Field_LostFocus" Margin="0,3"/>
+                        <TextBlock Grid.Row="2" Text="Stock code" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Grid.Row="2" Grid.Column="1" x:Name="CodeBox" Tag="code" LostFocus="Field_LostFocus" Margin="0,3"/>
+                        <TextBlock Grid.Row="3" Text="Process" Style="{StaticResource FieldLabel}"/>
+                        <ComboBox Grid.Row="3" Grid.Column="1" x:Name="ProcessCombo" Width="420" HorizontalAlignment="Left" SelectionChanged="ProcessCombo_Changed" Margin="0,3"/>
+                        <TextBlock Grid.Row="4" Text="Scan files are" Style="{StaticResource FieldLabel}"/>
+                        <ComboBox Grid.Row="4" Grid.Column="1" x:Name="ScanEncodingCombo" Width="420" HorizontalAlignment="Left" SelectionChanged="ScanEncodingCombo_Changed" Margin="0,3"/>
+                        <TextBlock Grid.Row="5" Text="Lens and aperture" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Grid.Row="5" Grid.Column="1" x:Name="LensBox" Tag="lens" LostFocus="Field_LostFocus" Margin="0,3"/>
+                        <TextBlock Grid.Row="6" Text="Lab and process" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Grid.Row="6" Grid.Column="1" x:Name="LabBox" Tag="lab" LostFocus="Field_LostFocus" Margin="0,3"/>
+                        <TextBlock Grid.Row="7" Text="Scanner and settings" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Grid.Row="7" Grid.Column="1" x:Name="ScannerBox" Tag="scanner" LostFocus="Field_LostFocus" Margin="0,3"/>
+                        <TextBlock Grid.Row="8" Text="Notes" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0,8,10,0"/>
+                        <TextBox Grid.Row="8" Grid.Column="1" x:Name="NotesBox" Tag="notes" LostFocus="Field_LostFocus" Margin="0,3"
+                                 AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64"/>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
+                               Text="A calibration holds for one combination of stock, lab process, scanner settings, lens and aperture, and monitor settings. If you change any of them, make a new stock (Duplicate is a quick start) and calibrate it again."/>
+
+                    <TextBlock Text="Calibration sessions" Style="{StaticResource SectionTitle}"/>
+                    <TextBlock Style="{StaticResource Hint}"
+                               Text="A session is one set of charts: make the chart job, shoot it in run mode, have the film processed and scanned with fixed settings, then read the scans. Charts are shot exactly as stored, with the station's flat-field and defect corrections, so shoot them the way you'll shoot real images."/>
+                    <ListView x:Name="SessionList" Height="170" Margin="0,10,0,0" SelectionChanged="SessionList_SelectionChanged">
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="Use" Width="52">
+                                    <GridViewColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <CheckBox IsChecked="{Binding IncludeInFit, Mode=TwoWay}" Click="IncludeInFit_Click"
+                                                      ToolTip="Include this session's measurements in the fit"/>
+                                        </DataTemplate>
+                                    </GridViewColumn.CellTemplate>
+                                </GridViewColumn>
+                                <GridViewColumn Header="Session" Width="220" DisplayMemberBinding="{Binding Name}"/>
+                                <GridViewColumn Header="Made" Width="140" DisplayMemberBinding="{Binding Created, StringFormat='d MMM yyyy HH:mm'}"/>
+                                <GridViewColumn Header="Status" Width="200" DisplayMemberBinding="{Binding Status}"/>
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button x:Name="MakeChartsButton" Content="Make chart job…" Click="MakeCharts_Click"/>
+                        <Button x:Name="ReadScansButton" Content="Read scans…" Click="ReadScans_Click" Margin="8,0,0,0"/>
+                        <Button x:Name="RemoveSessionButton" Content="Remove session" Click="RemoveSession_Click" Margin="8,0,0,0"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="SessionInfoText" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+
+                    <TextBlock Text="Fit" Style="{StaticResource SectionTitle}"/>
+                    <WrapPanel>
+                        <Button x:Name="FitButton" Content="Fit the profile" Click="Fit_Click"/>
+                        <Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" Margin="8,0,0,0" IsEnabled="False"/>
+                        <Button x:Name="ExportLutButton" Content="Export LUT (.cube)…" Click="ExportLut_Click" Margin="24,0,0,0"/>
+                    </WrapPanel>
+                    <ProgressBar x:Name="WorkProgress" IsIndeterminate="True" Height="4" Margin="0,10,0,0" Visibility="Collapsed"/>
+                    <TextBlock x:Name="WorkText" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+                    <TextBlock x:Name="FitReportText" Style="{StaticResource Hint}" Margin="0,8,0,0" LineHeight="20"/>
+
+                    <TextBlock Text="Check against your own images" Style="{StaticResource SectionTitle}"/>
+                    <TextBlock Style="{StaticResource Hint}"
+                               Text="Choose example images showing how colour and exposure should look. Each is converted through this profile and framed with markers and a frame number. Shoot the job in run mode, scan the frames with the same settings as the charts, and read the scans. FilmOut compares only areas that are flat in the original, each averaged over many scan pixels, so film grain doesn't count and nothing is ever matched pixel by pixel. Refinement then corrects the systematic part of the difference, smoothly and only for colours your images contain."/>
+                    <ListView x:Name="VerificationList" Height="130" Margin="0,10,0,0" SelectionChanged="VerificationList_SelectionChanged">
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="Check" Width="220" DisplayMemberBinding="{Binding Name}"/>
+                                <GridViewColumn Header="Made" Width="140" DisplayMemberBinding="{Binding Created, StringFormat='d MMM yyyy HH:mm'}"/>
+                                <GridViewColumn Header="Status" Width="270" DisplayMemberBinding="{Binding Status}"/>
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button x:Name="MakeVerificationButton" Content="Make verification job…" Click="MakeVerification_Click"/>
+                        <Button x:Name="ReadVerificationButton" Content="Read verification scans…" Click="ReadVerification_Click" Margin="8,0,0,0"/>
+                        <Button x:Name="ApplyRefinementButton" Content="Apply refinement" Click="ApplyRefinement_Click" Margin="24,0,0,0"/>
+                        <Button x:Name="RemoveRefinementButton" Content="Remove refinements" Click="RemoveRefinement_Click" Margin="8,0,0,0"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="VerificationReportText" Style="{StaticResource Hint}" Margin="0,8,0,0" LineHeight="20"/>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

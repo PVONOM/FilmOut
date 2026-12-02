@@ -43,6 +43,7 @@ public partial class MainWindow : Window
     private Overlay _overlay;
     private int _cursorX, _cursorY;
     private double[] _huntField = [1, 1, 1];
+    private (Guid Id, DateTime Modified)? _loadedLut;
     private string _runPhaseWord = "IDLE";
     private int _runNumber;
 
@@ -67,7 +68,7 @@ public partial class MainWindow : Window
         };
         _folderGrade.GradeChanged += (_, _) =>
         {
-            UpdateOffsetTotal(); // eweiojwefijowef
+            UpdateOffsetTotal();
             JobChanged();
             PushSetupFrame();
         };
@@ -81,6 +82,20 @@ public partial class MainWindow : Window
         Fill(BitDepthCombo, (8, "8 bits"), (10, "10 bits"));
         Fill(DefectKindCombo, (DefectKind.Dead, "Dead"), (DefectKind.Stuck, "Stuck"), (DefectKind.Weak, "Weak"));
         Fill(BaudCombo, new[] { 9600, 19200, 38400, 57600, 115200, 230400, 460800 }.Select(b => (b, $"{b} baud")).ToArray());
+
+        StocksView.CurrentStation = () => EffectiveGate() is { } g ? (g, StationSnapshot.Capture(_station, g, ActiveFlatField(g), Hz)) : null;
+        StocksView.LibraryChanged += () =>
+        {
+            RefreshStockChoices();
+            UpdateEngineLut();
+            PushSetupFrame();
+        };
+        StocksView.OpenJobRequested += folder =>
+        {
+            LoadJob(folder);
+            Tabs.SelectedItem = RunTab;
+        };
+        StocksView.StatusChanged += Status;
 
         _engine.EventRaised += e => Dispatcher.InvokeAsync(() => OnEngineEvent(e));
         Loaded += OnLoaded;
@@ -180,6 +195,7 @@ public partial class MainWindow : Window
         StartAtBox.Text = "1";
 
         RefreshFolderFields();
+        UpdateEngineLut();
         UpdateStats();
         ImageList.SelectedIndex = _rows.Count > 0 ? 0 : -1;
         UpdateImagePanel();
@@ -309,6 +325,8 @@ public partial class MainWindow : Window
 
 
 
+
+
     private void UpdateTimeInfo(JobImage image)
     {
         double t = _job!.TimeFor(image);
@@ -434,7 +452,11 @@ public partial class MainWindow : Window
         var s = _job.Settings;
         PositiveRadio.IsChecked = s.Mode == ImageMode.Positive;
         NegativeRadio.IsChecked = s.Mode == ImageMode.Negative;
+        StockRadio.IsChecked = s.Mode == ImageMode.FilmStock;
+        ChartRadio.IsChecked = s.Mode == ImageMode.CalibrationChart;
+        ChartRadio.Visibility = s.Mode == ImageMode.CalibrationChart ? Visibility.Visible : Visibility.Collapsed;
         NegativePanel.IsEnabled = s.Mode == ImageMode.Negative;
+        RefreshStockChoices();
         Select(EncodingCombo, s.SourceEncoding);
         Select(RotateCombo, s.Orientation.RotateDegrees);
         FlipHBox.IsChecked = s.Orientation.FlipHorizontal;
@@ -456,10 +478,88 @@ public partial class MainWindow : Window
     private void Mode_Checked(object sender, RoutedEventArgs e)
     {
         if (_suppress || _job is null) return;
-        _job.Settings.Mode = NegativeRadio.IsChecked == true ? ImageMode.Negative : ImageMode.Positive;
-        NegativePanel.IsEnabled = _job.Settings.Mode == ImageMode.Negative;
+        var s = _job.Settings;
+        s.Mode = NegativeRadio.IsChecked == true ? ImageMode.Negative
+               : StockRadio.IsChecked == true ? ImageMode.FilmStock
+               : ChartRadio.IsChecked == true ? ImageMode.CalibrationChart
+               : ImageMode.Positive;
+        if (s.Mode == ImageMode.FilmStock && s.FilmStockId is null)
+        {
+            var first = StocksView.Library.Profiles.FirstOrDefault(p => p.IsFitted) ?? StocksView.Library.Profiles.FirstOrDefault();
+            if (first is not null)
+            {
+                s.FilmStockId = first.Id;
+                s.FilmStockName = first.Name;
+            }
+        }
+        NegativePanel.IsEnabled = s.Mode == ImageMode.Negative;
+        RefreshStockChoices();
+        UpdateEngineLut();
         JobChanged();
         PushSetupFrame();
+    }
+
+    private void StockCombo_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppress || _job is null || StockCombo.SelectedItem is not FilmStockProfile profile) return;
+        _job.Settings.FilmStockId = profile.Id;
+        _job.Settings.FilmStockName = profile.Name;
+        if (_job.Settings.Mode != ImageMode.CalibrationChart) _job.Settings.Mode = ImageMode.FilmStock;
+        RefreshFolderFields();
+        UpdateEngineLut();
+        JobChanged();
+        PushSetupFrame();
+    }
+
+    private void RefreshStockChoices()
+    {
+        using var _ = Suppress();
+        var profiles = StocksView.Library.Profiles;
+        StockCombo.ItemsSource = profiles;
+        var id = _job?.Settings.FilmStockId;
+        StockCombo.SelectedItem = id is null ? null : profiles.FirstOrDefault(p => p.Id == id);
+        StockStatusText.Text = StockStatus();
+    }
+
+    private string StockStatus()
+    {
+        if (_job is null) return "";
+        var s = _job.Settings;
+        if (s.Mode == ImageMode.CalibrationChart)
+            return $"This is a chart job{(s.FilmStockName is { } n ? $" for {n}" : "")}. Pixel values go to the screen exactly; grades and conversions are ignored. " +
+                   "Shoot it in run mode, then read the scans on the Film stocks tab.";
+        if (s.Mode != ImageMode.FilmStock)
+            return StocksView.Library.Profiles.Count == 0 ? "No film stocks are installed yet. Calibrate one on the Film stocks tab." : "";
+        if (s.FilmStockId is not { } id) return "Choose a film stock.";
+        var p = StocksView.Library.Find(id);
+        if (p is null)
+            return $"The film stock “{s.FilmStockName ?? "?"}” isn't installed. Import its .fostock file on the Film stocks tab; until then the output is black.";
+        if (!p.IsFitted) return $"{p.Name} isn't fitted yet, so the output is black. Read its scans and fit it on the Film stocks tab.";
+
+        string text = $"{p.Name}: {p.Summary}. Grade in positive terms: the grade describes the scan you want.";
+        var used = p.Sessions.LastOrDefault(x => p.FittedSessions.Contains(x.Id));
+        if (used is not null && EffectiveGate() is { } gate)
+        {
+            var differences = used.Station.DifferencesFrom(StationSnapshot.Capture(_station, gate, ActiveFlatField(gate), Hz)).ToList();
+            if (differences.Count > 0) text += " Check the calibration still applies: " + string.Join("; ", differences) + ".";
+        }
+        text += $" Its reference time is {p.Model!.ReferenceSeconds.ToString("0.###", Invariant)} s. Images timed longer or shorter come out denser or thinner, like printer lights.";
+        return text;
+    }
+
+    private FlatFieldMap? ActiveFlatField(GateRect gate) =>
+        _station.FlatFieldEnabled && _flatMap is not null && _flatMap.Gate == gate ? _flatMap : null;
+
+    /// <summary>Loads the job's film stock conversion into the output, if it changed.</summary>
+    private void UpdateEngineLut()
+    {
+        if (!_outputRunning) return;
+        var profile = _job is { Settings.Mode: ImageMode.FilmStock, Settings.FilmStockId: { } id } ? StocksView.Library.Find(id) : null;
+        var lut = profile?.ToStockLut();
+        (Guid Id, DateTime Modified)? key = lut is null ? null : (profile!.Id, profile.Modified);
+        if (key == _loadedLut) return;
+        _loadedLut = key;
+        _engine.SetLut(lut);
     }
 
     private void FolderCombo_Changed(object sender, SelectionChangedEventArgs e)
@@ -650,6 +750,7 @@ public partial class MainWindow : Window
         PushCalibration();
         PushSetupFrame();
         RefreshFlatInfo();
+        StockStatusText.Text = StockStatus();
     }
 
     private void StationChanged()
@@ -768,24 +869,29 @@ public partial class MainWindow : Window
 
         var pick = new OpenFileDialog
         {
-            Title = "Choose the capture of the flat-field target",
+            Title = "Choose one or more captures of the flat-field target (separate frames average out grain)",
             Filter = "Images (*.tif, *.tiff, *.png, *.jpg)|*.tif;*.tiff;*.png;*.jpg;*.jpeg|All files|*.*",
+            Multiselect = true,
         };
         if (pick.ShowDialog(this) != true) return;
         var optionsWindow = new FlatFieldOptionsWindow { Owner = this };
         if (optionsWindow.ShowDialog() != true) return;
 
         var options = optionsWindow.Options;
-        string file = pick.FileName;
+        var files = pick.FileNames.ToList();
+        string sourceName = files.Count == 1 ? Path.GetFileName(files[0]) : $"{Path.GetFileName(files[0])} and {files.Count - 1} more";
         Status("Building the flat-field map…");
         Cursor = Cursors.Wait;
         try
         {
             var result = await Task.Run(() =>
             {
+                var captures = files.Select(file =>
+                {
                 var image = ImageDecoder.Decode(file);
-                var capture = CaptureImage.FromRgba64(image.Rgba64, image.Width, image.Height, options.MapWidth * 3, options.Encoding);
-                return FlatFieldBuilder.Build(capture, gate, options, Path.GetFileName(file));
+                    return CaptureImage.FromRgba64(image.Rgba64, image.Width, image.Height, options.MapWidth * 3, options.Encoding);
+                }).ToList();
+                return FlatFieldBuilder.Build(captures, gate, options, sourceName);
             });
 
             string path = Path.Combine(StationSettings.Folder, $"flatfield-{DateTime.Now:yyyyMMdd-HHmmss}.ffmap");
@@ -1033,7 +1139,8 @@ public partial class MainWindow : Window
             OffsetY = s.OffsetY,
             FolderGrade = image.Settings.IgnoreFolderGrade ? new Grade() : s.FolderGrade.Clone(),
             ImageGrade = image.Settings.Grade.Clone(),
-            Negative = s.Mode == ImageMode.Negative,
+            Mode = s.Mode,
+            StockId = s.FilmStockId,
             NegativeSettings = s.Negative.Clone(),
         };
     }
@@ -1055,7 +1162,10 @@ public partial class MainWindow : Window
                                         (started.TestWindow ? ", test window" : "");
                 RefreshText.Text = "Measuring the refresh rate…";
                 ApplyTriggerKeys();
+                _loadedLut = null;
+                UpdateEngineLut();
                 RefreshStationFields();
+                RefreshStockChoices();
                 PushCalibration();
                 PushSetupFrame();
                 Status("Output started.");
@@ -1229,6 +1339,7 @@ public partial class MainWindow : Window
         ImagePanel.IsEnabled = !running && Selected is not null;
         FolderPanel.IsEnabled = !running && _job is not null;
         StationPanel.IsEnabled = !running;
+        StocksView.IsEnabled = !running;
         TriggerKeysBox.IsEnabled = AbortKeyBox.IsEnabled = !running;
 
         if (running)

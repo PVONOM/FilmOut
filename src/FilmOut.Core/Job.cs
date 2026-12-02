@@ -4,7 +4,17 @@ using System.Text.RegularExpressions;
 
 namespace FilmOut.Core;
 
-public enum ImageMode { Positive, Negative }
+public enum ImageMode
+{
+    /// <summary>The graded image as it is.</summary>
+    Positive,
+    /// <summary>The simple print-stock model.</summary>
+    Negative,
+    /// <summary>Converted through a calibrated film stock profile.</summary>
+    FilmStock,
+    /// <summary>Calibration charts: pixel values are shown exactly as display values, ungraded.</summary>
+    CalibrationChart,
+}
 
 public enum FitMode { Fit, Fill, Stretch, Native }
 
@@ -72,6 +82,12 @@ public sealed class JobSettings
     public double DefaultTimeSeconds { get; set; } = 1.0;
     public Grade FolderGrade { get; set; } = new();
     public NegativeSettings Negative { get; set; } = new();
+    /// <summary>The film stock profile used in FilmStock mode, or the stock a chart job calibrates.</summary>
+    public Guid? FilmStockId { get; set; }
+    /// <summary>The stock's name when it was chosen, for messages if the profile isn't installed.</summary>
+    public string? FilmStockName { get; set; }
+    /// <summary>For chart jobs: the calibration session the charts belong to.</summary>
+    public Guid? CalibrationSessionId { get; set; }
     public Dictionary<string, ImageSettings> Images { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 

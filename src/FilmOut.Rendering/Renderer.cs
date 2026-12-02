@@ -42,6 +42,8 @@ internal sealed unsafe class Renderer : IDisposable
     private ID3D11ShaderResourceView _defectMapView;
     private ID3D11Texture2D _defectData;
     private ID3D11ShaderResourceView _defectDataView;
+    private ID3D11Texture3D _lut;
+    private ID3D11ShaderResourceView _lutView;
 
     public Renderer(IDXGIFactory2 factory, IDXGIAdapter1 adapter, IntPtr hwnd, int width, int height)
     {
@@ -100,6 +102,7 @@ internal sealed unsafe class Renderer : IDisposable
         (_flat, _flatView) = CreateTexture(1, 1, Format.R32G32B32A32_Float, new float[] { 1, 1, 1, 1 }, 16);
         (_defectMap, _defectMapView) = CreateTexture(1, 1, Format.R16_UInt, new ushort[1], 2);
         (_defectData, _defectDataView) = CreateTexture(2, 1, Format.R32G32B32A32_Float, new float[8], 16);
+        (_lut, _lutView) = CreateLut(IdentityLut(2), 2);
 
         ShowBlack();
     }
@@ -207,6 +210,57 @@ internal sealed unsafe class Renderer : IDisposable
         HasDefects = true;
     }
 
+    /// <summary>Loads a film stock's conversion (RGB, red fastest), or clears it.</summary>
+    public void UploadLut(StockLut? lut)
+    {
+        _lutView.Dispose();
+        _lut.Dispose();
+        (_lut, _lutView) = lut is null ? CreateLut(IdentityLut(2), 2) : CreateLut(lut.Rgb, lut.Size);
+    }
+
+    private (ID3D11Texture3D Texture, ID3D11ShaderResourceView View) CreateLut(float[] rgb, int size)
+    {
+        int count = size * size * size;
+        var rgba = new float[count * 4];
+        for (int i = 0; i < count; i++)
+        {
+            rgba[i * 4] = rgb[i * 3];
+            rgba[i * 4 + 1] = rgb[i * 3 + 1];
+            rgba[i * 4 + 2] = rgb[i * 3 + 2];
+            rgba[i * 4 + 3] = 1;
+        }
+        var texture = _device.CreateTexture3D(new Texture3DDescription
+        {
+            Width = (uint)size,
+            Height = (uint)size,
+            Depth = (uint)size,
+            MipLevels = 1,
+            Format = Format.R32G32B32A32_Float,
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.ShaderResource,
+            CPUAccessFlags = CpuAccessFlags.None,
+            MiscFlags = ResourceOptionFlags.None,
+        });
+        fixed (float* p = rgba)
+            _context.UpdateSubresource(texture, 0, null, (IntPtr)p, (uint)(size * 16), (uint)(size * size * 16));
+        return (texture, _device.CreateShaderResourceView(texture));
+    }
+
+    private static float[] IdentityLut(int size)
+    {
+        var rgb = new float[size * size * size * 3];
+        for (int b = 0; b < size; b++)
+            for (int g = 0; g < size; g++)
+                for (int r = 0; r < size; r++)
+                {
+                    int i = ((b * size + g) * size + r) * 3;
+                    rgb[i] = r / (size - 1f);
+                    rgb[i + 1] = g / (size - 1f);
+                    rgb[i + 2] = b / (size - 1f);
+                }
+        return rgb;
+    }
+
     public void RenderPrepared(in GpuConstants constants)
     {
         var c = constants;
@@ -223,6 +277,7 @@ internal sealed unsafe class Renderer : IDisposable
         _context.PSSetShaderResource(1, _flatView);
         _context.PSSetShaderResource(2, _defectMapView);
         _context.PSSetShaderResource(3, _defectDataView);
+        _context.PSSetShaderResource(4, _lutView);
         _context.Draw(3, 0);
         _context.ClearState();
         _context.Flush();
@@ -251,6 +306,8 @@ internal sealed unsafe class Renderer : IDisposable
         _defectMap.Dispose();
         _defectDataView.Dispose();
         _defectData.Dispose();
+        _lutView.Dispose();
+        _lut.Dispose();
         _sampler.Dispose();
         _constants.Dispose();
         _pixelShader.Dispose();

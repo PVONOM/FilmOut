@@ -28,15 +28,16 @@ cbuffer Params : register(b0)
     float4 Field;        // xyz code values for patterns, w defect-hunt ring radius in pixels
     float4 Cursor;       // xy cursor pixel, z ring thickness
     float4 Output;       // x display gamma, y one output step (1/levels), z dither seed
-    float4 Reserved;
+    float4 Reserved;     // x film stock LUT input encoding, y LUT size
     float4 Marker[5];    // flat-field target markers: xy centre, z half size (pixels)
-    uint4  Modes;        // x content, y negative, z flags, w source encoding
+    uint4  Modes;        // x content, y colour mode (0 positive, 1 simple negative, 2 film stock LUT, 3 chart), z flags, w source encoding
 };
 
 Texture2D<float4> SourceTex   : register(t0);
 Texture2D<float4> FlatTex     : register(t1);
 Texture2D<uint>   DefectMap   : register(t2);   // 0 = none, otherwise defect index + 1
 Texture2D<float4> DefectData  : register(t3);   // two texels per defect
+Texture3D<float4> LutTex      : register(t4);   // film stock: wanted scan values -> display code values
 SamplerState      LinearClamp : register(s0);
 
 static const uint CONTENT_BLACK = 0;
@@ -72,6 +73,15 @@ float3 DecodeSource(float3 c, uint encoding)
     if (encoding == 0) return SrgbToLinear(c);
     if (encoding == 1) return pow(c, 2.2);
     if (encoding == 2) return pow(c, 2.4);
+    return c;
+}
+
+float3 EncodeTarget(float3 c, uint encoding)
+{
+    c = saturate(c);
+    if (encoding == 0) return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+    if (encoding == 1) return pow(c, 1.0 / 2.2);
+    if (encoding == 2) return pow(c, 1.0 / 2.4);
     return c;
 }
 
@@ -119,6 +129,16 @@ float3 ToDisplayLinear(float3 target)
     return saturate(e);
 }
 
+// Calibrated film stock: the LUT maps the wanted scan values (in the scan files' encoding) to the
+// display code values that produce them on this stock at the reference exposure.
+float3 ApplyStockLut(float3 target)
+{
+    float n = Reserved.y;
+    float3 code = EncodeTarget(target, (uint)Reserved.x);
+    float3 uvw = code * ((n - 1.0) / n) + 0.5 / n;
+    return saturate(LutTex.SampleLevel(LinearClamp, uvw, 0).rgb);
+}
+
 // ---- Content ---------------------------------------------------------------------------------
 
 bool InGate(float2 p)
@@ -136,11 +156,14 @@ float3 ImageLinear(float2 p)
     float2 ddxUv = float2(UvRow0.x, UvRow1.x);
     float2 ddyUv = float2(UvRow0.y, UvRow1.y);
     float3 src = SourceTex.SampleGrad(LinearClamp, uv, ddxUv, ddyUv).rgb;
+    if (Modes.y == 3) return DisplayToLinear(src);   // calibration chart: pixel values are display values
 
     float3 v = LinToCct(DecodeSource(src, Modes.w));
     v = ApplyGrade(v, FolderSlope.xyz, FolderOffset.xyz, FolderPower.xyz, FolderMisc);
     v = ApplyGrade(v, ImageSlope.xyz, ImageOffset.xyz, ImagePower.xyz, ImageMisc);
-    return ToDisplayLinear(max(CctToLin(v), 0.0));
+    float3 target = max(CctToLin(v), 0.0);
+    if (Modes.y == 2) return DisplayToLinear(ApplyStockLut(target));
+    return ToDisplayLinear(target);
 }
 
 float3 FramingLinear(float2 p)

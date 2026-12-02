@@ -16,4 +16,7 @@
     <ProjectReference Include="..\FilmOut.Core\FilmOut.Core.csproj" />
     <ProjectReference Include="..\FilmOut.Rendering\FilmOut.Rendering.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+  </ItemGroup>
 </Project>

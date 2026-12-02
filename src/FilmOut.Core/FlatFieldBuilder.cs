@@ -26,54 +26,103 @@ public sealed record FlatFieldBuildResult(FlatFieldMap Map, double MinGain, doub
 /// </summary>
 public static class FlatFieldBuilder
 {
-    public static FlatFieldBuildResult Build(CaptureImage capture, GateRect gate, FlatFieldBuildOptions o, string sourceName)
+    public static FlatFieldBuildResult Build(CaptureImage capture, GateRect gate, FlatFieldBuildOptions o, string sourceName) =>
+        Build([capture], gate, o, sourceName);
+
+    /// <summary>
+    /// Builds a map from one or more captures of the target. Each map texel averages the whole of
+    /// its footprint in each capture, and captures are averaged together, so film grain (which differs
+    /// from frame to frame) averages away instead of being built into the correction.
+    /// </summary>
+    public static FlatFieldBuildResult Build(IReadOnlyList<CaptureImage> captures, GateRect gate, FlatFieldBuildOptions o, string sourceName)
     {
+        if (captures.Count == 0) throw new ArgumentException("No captures to build from.", nameof(captures));
         int mw = Math.Clamp(o.MapWidth, 16, 4096);
         int mh = Math.Max(8, (int)Math.Round(mw * (double)gate.Height / gate.Width));
-
-        double[] h = o.CaptureIsCroppedToGate ? CroppedHomography(capture) : DetectHomography(capture, gate, o.Medium);
-
         var markers = FlatFieldTarget.CentresNormalized(gate);
         double minSide = Math.Min(gate.Width, gate.Height);
         double exclude = FlatFieldTarget.Size * 1.5; // marker side plus margin, in shorter-side units
+        const int Sub = 4;                           // 4 × 4 samples across each texel's footprint
 
+        var sum = new double[mw * mh * 3];
+        var count = new int[mw * mh];
+        for (int ci = 0; ci < captures.Count; ci++)
+        {
+            var capture = captures[ci];
+            double[] h = o.CaptureIsCroppedToGate ? CroppedHomography(capture) : DetectHomography(capture, gate, o.Medium);
         var e = new float[mw * mh * 3];
         var valid = new bool[mw * mh];
-        int validCount = 0;
-
+            var levels = new List<float>[] { new(), new(), new() };
         for (int j = 0; j < mh; j++)
         {
             for (int i = 0; i < mw; i++)
             {
-                double u = (i + 0.5) / mw, v = (j + 0.5) / mh;
-                if (!o.CaptureIsCroppedToGate && NearMarker(u, v, markers, exclude, gate, minSide)) continue;
-
-                Project(h, u, v, out double x, out double y);
-                if (!Sample(capture, x, y, out float r, out float g, out float b)) continue;
-
-                double er = ToExposure(r, o), eg = ToExposure(g, o), eb = ToExposure(b, o);
+                    if (!o.CaptureIsCroppedToGate && NearMarker((i + 0.5) / mw, (j + 0.5) / mh, markers, exclude, gate, minSide)) continue;
+                    double lr = 0, lg = 0, lb = 0;
+                    bool ok = true;
+                    for (int sj = 0; sj < Sub && ok; sj++)
+                        for (int si = 0; si < Sub && ok; si++)
+                        {
+                            Project(h, (i + (si + 0.5) / Sub) / mw, (j + (sj + 0.5) / Sub) / mh, out double x, out double y);
+                            if (!Sample(capture, x, y, out float r, out float g, out float b)) ok = false;
+                            lr += r; lg += g; lb += b;
+                        }
+                    if (!ok) continue;
+                    // Average transmitted light first, then convert to exposure: that's what an area of grain looks like.
+                    double er = ToExposure(lr / (Sub * Sub), o), eg = ToExposure(lg / (Sub * Sub), o), eb = ToExposure(lb / (Sub * Sub), o);
                 if (!(er > 0 && eg > 0 && eb > 0) || !double.IsFinite(er + eg + eb)) continue;
-
                 int k = (j * mw + i) * 3;
                 e[k] = (float)er; e[k + 1] = (float)eg; e[k + 2] = (float)eb;
+                    levels[0].Add((float)er); levels[1].Add((float)eg); levels[2].Add((float)eb);
                 valid[j * mw + i] = true;
-                validCount++;
+            }
+        }
+            if (levels[0].Count < mw * mh / 2)
+            throw new InvalidOperationException(
+                    (captures.Count > 1 ? $"Capture {ci + 1}: less" : "Less") +
+                    " than half of the gate could be read. Make sure the whole gate is in the picture, " +
+                "or, if the capture is cropped exactly to the gate, choose that option.");
+
+            // Frames can differ slightly in overall exposure or processing; only the pattern across the gate is wanted.
+            var median = levels.Select(l => l.Order().ElementAt(l.Count / 2)).ToArray();
+            for (int t = 0; t < mw * mh; t++)
+            {
+                if (!valid[t]) continue;
+                for (int c = 0; c < 3; c++) sum[t * 3 + c] += e[t * 3 + c] / median[c];
+                count[t]++;
             }
         }
 
-        if (validCount < mw * mh / 2)
-            throw new InvalidOperationException(
-                "Less than half of the gate could be read from the capture. Make sure the whole gate is in the picture, " +
-                "or, if the capture is cropped exactly to the gate, choose that option.");
+        var exposure = new float[mw * mh * 3];
+        var have = new bool[mw * mh];
+        for (int t = 0; t < mw * mh; t++)
+        {
+            if (count[t] == 0) continue;
+            for (int c = 0; c < 3; c++) exposure[t * 3 + c] = (float)(sum[t * 3 + c] / count[t]);
+            have[t] = true;
+        }
 
-        Inpaint(e, valid, mw, mh);
-        Blur(e, mw, mh, o.SmoothingTexels);
+        Inpaint(exposure, have, mw, mh);
 
-        var gains = new float[e.Length];
+        // How much grain is left at texel scale: compare each texel with a smoothed version of the
+        // map. Real unevenness is smooth or sparse (dust), so the robust spread of this difference is grain.
+        var smooth = (float[])exposure.Clone();
+        Blur(smooth, mw, mh, 2.0);
+        var ratio = new List<float>(mw * mh * 3);
+        for (int t = 0; t < exposure.Length; t++) ratio.Add(exposure[t] / smooth[t] - 1);
+        var ordered = ratio.Order().ToArray();
+        float mid = ordered[ordered.Length / 2];
+        double texelGrain = 1.4826 * ratio.Select(v => Math.Abs(v - mid)).Order().ElementAt(ratio.Count / 2);
+        // Gaussian smoothing over sigma texels averages about 4·pi·sigma² texels of independent grain.
+        double grainLeft = texelGrain / Math.Max(1, 2 * Math.Sqrt(Math.PI) * o.SmoothingTexels);
+
+        Blur(exposure, mw, mh, o.SmoothingTexels);
+
+        var gains = new float[exposure.Length];
         for (int c = 0; c < 3; c++)
         {
             var channel = new float[mw * mh];
-            for (int t = 0; t < channel.Length; t++) channel[t] = e[t * 3 + c];
+            for (int t = 0; t < channel.Length; t++) channel[t] = exposure[t * 3 + c];
             double reference = Percentile(channel, o.ReferencePercentile);
             for (int t = 0; t < channel.Length; t++)
                 gains[t * 3 + c] = (float)Math.Clamp(reference / channel[t], 0.05, o.MaxBoost);
@@ -83,16 +132,22 @@ public static class FlatFieldBuilder
         var (min, max, mean) = map.Statistics();
         double boosted = gains.Count(g => g > 1.0001f) / (double)gains.Length;
         double lossStops = -Math.Log2(mean);
+        string captureText = captures.Count == 1 ? "one capture" : $"{captures.Count} captures averaged together";
 
         string summary =
-            $"Built a {mw} × {mh} map from {sourceName}.\n\n" +
+            $"Built a {mw} × {mh} map from {captureText} ({sourceName}).\n\n" +
             $"Gains run from {min:0.000} to {max:0.000}. Brighter areas are dimmed to match the dimmer ones, " +
             $"which costs about {lossStops:0.00} stops of light on average. Lengthen display times by that much, " +
             "or redo your exposure tests with the correction on.\n\n" +
             (boosted > 0.0005
                 ? $"{boosted:P1} of the gate is darker than the reference (dust shadows or corners). Those areas are boosted, " +
-                  "which only fully works where the image isn't already near full brightness."
-                : "No part of the gate needed boosting.");
+                  "which only fully works where the image isn't already near full brightness.\n\n"
+                : "No part of the gate needed boosting.\n\n") +
+            $"Grain: each texel of the capture varied by about {texelGrain:P1} from its neighbours; after smoothing, about {grainLeft:P2} " +
+            $"({Math.Log2(1 + grainLeft):0.000} stops) of that is left in the map." +
+            (grainLeft > 0.004
+                ? " That's enough to print faintly into every frame. Build from two or more captures (shot on separate frames), or raise the smoothing."
+                : " That's too little to see.");
 
         return new FlatFieldBuildResult(map, min, max, lossStops, boosted, summary);
     }
@@ -118,7 +173,7 @@ public static class FlatFieldBuilder
     // ---- Geometry -----------------------------------------------------------------------
 
     /// <summary>Homography h0..h7 mapping gate-normalised (u, v) to capture pixel coordinates.</summary>
-    private static void Project(double[] h, double u, double v, out double x, out double y)
+    internal static void Project(double[] h, double u, double v, out double x, out double y)
     {
         double w = h[6] * u + h[7] * v + 1;
         x = (h[0] * u + h[1] * v + h[2]) / w;
@@ -127,7 +182,7 @@ public static class FlatFieldBuilder
 
     private static double[] CroppedHomography(CaptureImage c) => [c.Width, 0, 0, 0, c.Height, 0, 0, 0];
 
-    private static double[] DetectHomography(CaptureImage capture, GateRect gate, CaptureMedium medium)
+    internal static double[] DetectHomography(CaptureImage capture, GateRect gate, CaptureMedium medium)
     {
         var blobs = FindMarkerBlobs(capture, medium);
         if (blobs.Count < 5)
@@ -141,7 +196,7 @@ public static class FlatFieldBuilder
         return SolveHomography([t[0], t[1], t[2], t[3]], [tl, tr, br, bl]);
     }
 
-    private readonly record struct Blob(double X, double Y, int Area);
+    internal readonly record struct Blob(double X, double Y, int Area);
 
     /// <summary>
     /// Markers and the area outside the gate are both unexposed: dark in a digital capture, clear
@@ -150,7 +205,7 @@ public static class FlatFieldBuilder
     /// pixels well below the closed image are marker (or dust) pixels. Large unexposed regions and
     /// smooth light falloff survive the closing unchanged and are not flagged.
     /// </summary>
-    private static List<Blob> FindMarkerBlobs(CaptureImage c, CaptureMedium medium)
+    internal static List<Blob> FindMarkerBlobs(CaptureImage c, CaptureMedium medium)
     {
         int w = c.Width, h = c.Height;
         var s = new float[w * h];
@@ -170,6 +225,8 @@ public static class FlatFieldBuilder
         var blobs = new List<Blob>();
         var stack = new Stack<int>();
         int maxArea = (int)(w * h * 0.01);
+        // Anything much smaller than a marker could possibly be (grain, noise inside dark patches) is ignored.
+        int minArea = Math.Max(4, (int)Math.Ceiling(Math.Pow(0.01 * Math.Min(w, h), 2)));
 
         for (int start = 0; start < mask.Length; start++)
         {
@@ -195,7 +252,7 @@ public static class FlatFieldBuilder
 
             int bw = maxX - minX + 1, bh = maxY - minY + 1;
             double aspect = bw / (double)bh, fill = area / (double)(bw * bh);
-            if (!touchesEdge && area >= 4 && area <= maxArea && aspect is > 0.5 and < 2.0 && fill > 0.5)
+            if (!touchesEdge && area >= minArea && area <= maxArea && aspect is > 0.5 and < 2.0 && fill > 0.5)
                 blobs.Add(new Blob(sx / (double)area + 0.5, sy / (double)area + 0.5, area));
         }
 
@@ -277,16 +334,24 @@ public static class FlatFieldBuilder
         static double Dist(Blob p, Blob q) => Math.Sqrt((p.X - q.X) * (p.X - q.X) + (p.Y - q.Y) * (p.Y - q.Y));
     }
 
-    private static double[] SolveHomography((double U, double V)[] from, (double X, double Y)[] to)
+    /// <summary>
+    /// Least-squares homography mapping (u, v) to (x, y) from four or more correspondences (exact for
+    /// four). Target coordinates are normalised first so the normal equations stay well conditioned.
+    /// </summary>
+    internal static double[] SolveHomography((double U, double V)[] from, (double X, double Y)[] to)
     {
+        int n = from.Length;
+        double cx = to.Average(p => p.X), cy = to.Average(p => p.Y);
+        double scale = Math.Sqrt(to.Average(p => (p.X - cx) * (p.X - cx) + (p.Y - cy) * (p.Y - cy)));
+        if (scale < 1e-9) scale = 1;
+
         var m = new double[8, 9];
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < n; i++)
         {
             var (u, v) = from[i];
-            var (x, y) = to[i];
-            int r = i * 2;
-            m[r, 0] = u; m[r, 1] = v; m[r, 2] = 1; m[r, 6] = -u * x; m[r, 7] = -v * x; m[r, 8] = x;
-            m[r + 1, 3] = u; m[r + 1, 4] = v; m[r + 1, 5] = 1; m[r + 1, 6] = -u * y; m[r + 1, 7] = -v * y; m[r + 1, 8] = y;
+            double x = (to[i].X - cx) / scale, y = (to[i].Y - cy) / scale;
+            Accumulate(m, [u, v, 1, 0, 0, 0, -u * x, -v * x], x);
+            Accumulate(m, [0, 0, 0, u, v, 1, -u * y, -v * y], y);
         }
 
         for (int col = 0; col < 8; col++)
@@ -295,7 +360,7 @@ public static class FlatFieldBuilder
             for (int r = col + 1; r < 8; r++)
                 if (Math.Abs(m[r, col]) > Math.Abs(m[pivot, col])) pivot = r;
             if (Math.Abs(m[pivot, col]) < 1e-12)
-                throw new InvalidOperationException("The target markers are in a degenerate arrangement; the capture can't be mapped to the gate.");
+                throw new InvalidOperationException("The target markers are in a degenerate arrangement; the capture can't be mapped.");
             if (pivot != col)
                 for (int k = 0; k < 9; k++) (m[col, k], m[pivot, k]) = (m[pivot, k], m[col, k]);
             for (int r = 0; r < 8; r++)
@@ -306,9 +371,25 @@ public static class FlatFieldBuilder
             }
         }
 
-        var hResult = new double[8];
-        for (int i = 0; i < 8; i++) hResult[i] = m[i, 8] / m[i, i];
-        return hResult;
+        var h = new double[8];
+        for (int i = 0; i < 8; i++) h[i] = m[i, 8] / m[i, i];
+        // Undo the normalisation: x = scale·x' + cx, y = scale·y' + cy.
+        return
+        [
+            scale * h[0] + cx * h[6], scale * h[1] + cx * h[7], scale * h[2] + cx,
+            scale * h[3] + cy * h[6], scale * h[4] + cy * h[7], scale * h[5] + cy,
+            h[6], h[7],
+        ];
+    }
+
+    private static void Accumulate(double[,] m, double[] row, double rhs)
+    {
+        for (int r = 0; r < 8; r++)
+        {
+            if (row[r] == 0) continue;
+            for (int c = 0; c < 8; c++) m[r, c] += row[r] * row[c];
+            m[r, 8] += row[r] * rhs;
+        }
     }
 
     // ---- Image helpers --------------------------------------------------------------------

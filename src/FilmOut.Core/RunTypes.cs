@@ -24,8 +24,10 @@ public sealed class FrameParameters
     public double OffsetY { get; init; }
     public Grade FolderGrade { get; init; } = new();
     public Grade ImageGrade { get; init; } = new();
-    public bool Negative { get; init; }
+    public ImageMode Mode { get; init; } = ImageMode.Positive;
     public NegativeSettings NegativeSettings { get; init; } = new();
+    /// <summary>In FilmStock mode, the profile whose LUT must be loaded for this frame.</summary>
+    public Guid? StockId { get; init; }
     /// <summary>Display code values (0–1) for solid fields, the flat-field target and defect hunting.</summary>
     public double[] FieldCode { get; init; } = [0, 0, 0];
     public int CursorX { get; init; }
@@ -41,6 +43,9 @@ public sealed record OutputCalibration(
     int PanelBitDepth,
     FlatFieldMap? FlatField,
     IReadOnlyList<PixelDefect> Defects);
+
+/// <summary>A film stock's conversion, as the renderer needs it.</summary>
+public sealed record StockLut(Guid Id, string Name, int Size, float[] Rgb, SourceEncoding Encoding);
 
 public sealed record RunItem(int Number, string FileName, FrameParameters Parameters, double Seconds);
 

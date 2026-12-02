@@ -13,7 +13,7 @@ internal struct GpuConstants
     public Vector4 ImageSlope, ImageOffset, ImagePower, ImageMisc;
     public Vector4 NegGamma, NegPoints, Field, Cursor, Output, Reserved;
     public Vector4 Marker0, Marker1, Marker2, Marker3, Marker4;
-    public uint Content, Negative, Flags, SourceEncoding;
+    public uint Content, ColorMode, Flags, SourceEncoding;
 }
 
 internal static class ConstantsBuilder
@@ -23,7 +23,7 @@ internal static class ConstantsBuilder
     private const float DefectRingThickness = 2f;
 
     public static GpuConstants Build(FrameParameters f, GateRect gate, OutputCalibration cal,
-        int sourceWidth, int sourceHeight, uint seed, bool flatAvailable, bool defectsAvailable)
+        int sourceWidth, int sourceHeight, uint seed, bool flatAvailable, bool defectsAvailable, StockLut? lut)
     {
         var c = new GpuConstants
         {
@@ -32,10 +32,23 @@ internal static class ConstantsBuilder
             Field = new Vector4(Channel(f.FieldCode, 0), Channel(f.FieldCode, 1), Channel(f.FieldCode, 2), DefectRingRadius),
             Cursor = new Vector4(f.CursorX, f.CursorY, DefectRingThickness, 0),
             Content = (uint)f.Content,
-            Negative = f.Content == OutputContent.Image && f.Negative ? 1u : 0u,
             Flags = (f.ApplyCorrections && flatAvailable ? 1u : 0u) | (f.ApplyCorrections && defectsAvailable ? 2u : 0u),
             SourceEncoding = (uint)f.Encoding,
         };
+
+        if (f.Content == OutputContent.Image)
+        {
+            c.ColorMode = f.Mode switch
+            {
+                ImageMode.Negative => 1u,
+                ImageMode.FilmStock => 2u,
+                ImageMode.CalibrationChart => 3u,
+                _ => 0u,
+            };
+            // A film-stock frame without its LUT shows black rather than a wrong picture.
+            if (f.Mode == ImageMode.FilmStock && (lut is null || lut.Id != f.StockId)) c.Content = (uint)OutputContent.Black;
+            if (lut is not null) c.Reserved = new Vector4((uint)lut.Encoding, lut.Size, 0, 0);
+        }
 
         (c.FolderSlope, c.FolderOffset, c.FolderPower, c.FolderMisc) = Grade(f.FolderGrade);
         (c.ImageSlope, c.ImageOffset, c.ImagePower, c.ImageMisc) = Grade(f.ImageGrade);
